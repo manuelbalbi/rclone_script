@@ -1,8 +1,8 @@
 function rclone_script
     # --- Variabili di Versione ---
-    set -g script_version "3.4.2"
+    set -g script_version "3.5.0"
     #                     ⡤⠤⠤⢤⡤⢤⡤⢤⡤⠤⢤ AAAAMMGGVVV
-    set -g build_revision 20261030342
+    set -g build_revision 20261210350
 
 
     # --- Colori e Stili ---
@@ -30,15 +30,22 @@ function rclone_script
 
     # --- Funzioni di Sistema ---
 
-    function update_check # v. 3.2.0
+    function update_check # v. 3.2.0, hardened in v. 3.5.0
         info "Verifica aggiornamento..."
         set -l remote_rev (curl -sL $git_update_url | string match -r -g 'build_revision\s+(\d+)') # v. 3.2.0
         info "Versione rilevata su GitHub: $remote_rev"
         if test -n "$remote_rev"; and test "$remote_rev" -gt "$build_revision"
             warn "Aggiornamento alla build $remote_rev in corso..."
-            curl -sL $git_update_url -o "$script_path.tmp"; and mv "$script_path.tmp" $script_path
-            exec fish "$script_path" $argv
-            return 0
+            curl -fsSL $git_update_url -o "$script_path.tmp"
+            # v. 3.5.0: installa solo se il download è un vero script rclone_script
+            if test $status -eq 0; and test -s "$script_path.tmp"; and grep -q '^function rclone_script' "$script_path.tmp"; and grep -q 'build_revision' "$script_path.tmp"
+                mv "$script_path.tmp" "$script_path"
+                exec fish "$script_path" $argv
+                return 0
+            else
+                rm -f "$script_path.tmp"
+                warn "Download non valido, aggiornamento annullato."
+            end
         end
     end
 
@@ -57,12 +64,12 @@ function rclone_script
     end
 
     function warn
-        echo -e "$colour_orangeAvviso:$style_reset $argv[1]"
+        echo -e "$colour_orange""Avviso:"$style_reset" $argv[1]"
         printf "%s %s %-6s: %s\n" (date +%Y-%m-%d) (date +%H:%M:%S) AVVISO "$argv[1]" >>"$log_file_full_path"
     end
 
     function error
-        echo -e "$colour_redErrore:$style_reset $argv[1]" >&2
+        echo -e "$colour_red""Errore:"$style_reset" $argv[1]" >&2
         printf "%s %s %-6s: %s\n" (date +%Y-%m-%d) (date +%H:%M:%S) ERRORE "$argv[1]" >>"$log_file_full_path"
         return 1
     end
@@ -106,7 +113,7 @@ function rclone_script
         set -l cmd_type (rclone config show $rclone_remote | grep "^type =" | string split " " -f3)
         info "Esecuzione $modo su $rclone_remote (tipo di servizio remoto $cmd_type)..."
 
-        set -l base_args $dryrunonoff --contimeout 1m --low-level-retries 10 --force --metadata --max-lock 2m --filter-from $filter_config
+        set -l base_args $dryrunonoff --contimeout 1m --low-level-retries 10 --force --metadata --max-lock 2m --filter-from "$filter_config"
         set -a base_args $log_level $lifespan
 
         switch $modo
@@ -119,17 +126,17 @@ function rclone_script
         switch $cmd_type
             case onedrive
                 # v. 3.4.0 introduzione dedupe
-                rclone dedupe "$rclone_remote:/" --dedupe-mode rename 2>&1 | tee -a $log_file_full_path
+                rclone dedupe "$rclone_remote:/" --dedupe-mode rename $dryrunonoff 2>&1 | tee -a $log_file_full_path
                 set -a base_args --transfers 1 --onedrive-chunk-size 128000Ki --onedrive-av-override --fast-list --onedrive-delta --compare modtime,size,checksum --conflict-resolve newer
             case drive
                 # v. 3.4.0 introduzione dedupe
-                rclone dedupe "$rclone_remote:/" --dedupe-mode rename 2>&1 | tee -a $log_file_full_path
-                set -a base_args --drive-skip-checksum-gphotos --drive-skip-gdocs --compare --conflict-resolve newer modtime,size,checksum
+                rclone dedupe "$rclone_remote:/" --dedupe-mode rename $dryrunonoff 2>&1 | tee -a $log_file_full_path
+                set -a base_args --drive-skip-checksum-gphotos --drive-skip-gdocs --compare modtime,size,checksum --conflict-resolve newer
             case iclouddrive # v. 3.0.3 disable HTTP2 for iCloud Drive
                 set -a base_args --disable-http2 --conflict-resolve newer --ignore-listing-checksum
             case mega # v. 3.2.2
                 # v. 3.4.0 introduzione dedupe
-                rclone dedupe "$rclone_remote:/" --dedupe-mode rename 2>&1 | tee -a $log_file_full_path
+                rclone dedupe "$rclone_remote:/" --dedupe-mode rename $dryrunonoff 2>&1 | tee -a $log_file_full_path
                 set -a base_args --size-only --mega-use-https --conflict-resolve path1
             case '*' # v. 3.0.1 minor fix
                 set -a base_args --compare modtime,size --conflict-resolve newer
@@ -180,8 +187,9 @@ Options:
     update_check # v. 3.2.0
 
     # Verifica presenza file di configurazione
-    if not test -f $filter_config
+    if not test -f "$filter_config"
         error "File filtri non trovato in $filter_config"
+        return 1
     end
 
     # Verifica presenza almeno un servizio remoto nella configurazione di rclone
@@ -216,7 +224,7 @@ Options:
 
     cat $log_file_full_path # v. 3.0.2 cat log file after cleanup
 
-    # log cleanup, v. 3.4.2
-    find "$install_path/" -atime +30 -name '*.log' -delete
+    # log cleanup, v. 3.4.2 (mtime since v. 3.5.0: reading logs updates atime)
+    find "$install_path/" -mtime +30 -name '*.log' -delete
 
 end
