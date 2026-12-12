@@ -6,7 +6,7 @@ function installer
 
     # Configurazione percorsi
     set -g git_repo_name "rclone_script"
-    set -g git_repo_brach "main" # allineato al branch usato dall'auto-update (v. 3.5.0)
+    set -g git_repo_brach "main" # allineato al branch usato dall'auto-update (v. 3.5.1)
     set -g rclone_script_config_path "$HOME/.config/rclone_script"
     set -g temp_file "temp.zip"
     set -g config_files_path "config_files"
